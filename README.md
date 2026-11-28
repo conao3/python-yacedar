@@ -1,4 +1,8 @@
-# yacedar
+<p align="center"><img src="docs/assets/banner.png" alt="yacedar: Check Cedar authorization policies from Python, with the speed of Rust" width="880"></p>
+<p align="center"><strong>Check Cedar authorization policies from Python, with the speed of Rust</strong></p>
+<p align="center"><a href="https://github.com/conao3/python-yacedar/actions/workflows/CI.yml"><img src="https://github.com/conao3/python-yacedar/actions/workflows/CI.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://github.com/conao3/python-yacedar/releases"><img src="https://img.shields.io/github/v/tag/conao3/python-yacedar" alt="Latest tag"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/python-yacedar" alt="License"></a> <a href="https://github.com/conao3/python-yacedar/stargazers"><img src="https://img.shields.io/github/stars/conao3/python-yacedar?style=flat" alt="GitHub stars"></a></p>
+<p align="center"><a href="#installation">Installation</a> | <a href="#quick-start">Quick Start</a> | <a href="#api-reference">API Reference</a> | <a href="#license">License</a></p>
+<h1>yacedar</h1>
 
 Python bindings for the [Cedar](https://www.cedarpolicy.com/) policy language, built with Rust for performance and reliability.
 
