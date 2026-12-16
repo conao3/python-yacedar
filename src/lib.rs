@@ -1,5 +1,6 @@
 use cedar_policy as cedar;
 use pyo3::{
+    exceptions::PyValueError,
     prelude::*,
     types::{PyDict, PyList},
 };
@@ -11,8 +12,36 @@ fn unspecified_uid() -> cedar::EntityUid {
     let id = UNSPECIFIED_COUNTER.fetch_add(1, Ordering::Relaxed);
     cedar::EntityUid::from_type_name_and_id(
         "Unspecified".parse().expect("invalid type_name"),
-        format!("unspecified-{id}").parse().expect("invalid id"),
+        cedar::EntityId::new(format!("unspecified-{id}")),
     )
+}
+
+fn invalid_value(field: &str, error: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(format!("invalid {field}: {error}"))
+}
+
+#[derive(FromPyObject)]
+enum RequestUid<'py> {
+    #[pyo3(annotation = "str")]
+    Text(String),
+    #[pyo3(annotation = "EntityUid")]
+    Entity(Bound<'py, EntityUid>),
+}
+
+fn parse_request_uid(value: Option<RequestUid<'_>>, field: &str) -> PyResult<cedar::EntityUid> {
+    match value {
+        Some(RequestUid::Text(uid)) => uid.parse().map_err(|error| invalid_value(field, error)),
+        Some(RequestUid::Entity(uid)) => Ok(uid.borrow().0.clone()),
+        None => Ok(unspecified_uid()),
+    }
+}
+
+fn to_json(value: &Bound<'_, PyAny>) -> PyResult<String> {
+    value
+        .py()
+        .import("json")?
+        .call_method1("dumps", (value,))?
+        .extract()
 }
 
 #[pyclass]
@@ -21,10 +50,14 @@ struct EntityUid(cedar::EntityUid);
 #[pymethods]
 impl EntityUid {
     #[new]
-    fn new(type_name: &str, name: &str) -> Self {
-        let type_name = type_name.parse().expect("invalid type_name");
-        let name = name.parse().expect("invalid id");
-        Self(cedar::EntityUid::from_type_name_and_id(type_name, name))
+    fn new(type_name: &str, name: &str) -> PyResult<Self> {
+        let type_name = type_name
+            .parse()
+            .map_err(|error| invalid_value("type_name", error))?;
+        Ok(Self(cedar::EntityUid::from_type_name_and_id(
+            type_name,
+            cedar::EntityId::new(name),
+        )))
     }
 }
 
@@ -36,34 +69,26 @@ impl Request {
     #[new]
     #[pyo3(signature = (principal=None, action=None, resource=None, context=None))]
     fn new(
-        principal: Option<&str>,
-        action: Option<&str>,
-        resource: Option<&str>,
+        principal: Option<RequestUid<'_>>,
+        action: Option<RequestUid<'_>>,
+        resource: Option<RequestUid<'_>>,
         context: Option<&Bound<'_, PyDict>>,
-        py: Python<'_>,
-    ) -> Self {
-        let context = context
-            .map(|c| {
-                let json = py.import("json").expect("failed to import json");
-                let json_str = json
-                    .call_method1("dumps", (c,))
-                    .expect("failed to dump json")
-                    .extract::<String>()
-                    .expect("failed to extract json");
-                cedar::Context::from_json_str(&json_str, None).expect("invalid context")
-            })
-            .unwrap_or_else(|| cedar::Context::empty());
+    ) -> PyResult<Self> {
+        let context = match context {
+            Some(value) => cedar::Context::from_json_str(&to_json(value.as_any())?, None)
+                .map_err(|error| invalid_value("context", error))?,
+            None => cedar::Context::empty(),
+        };
 
-        Self(
-            cedar::Request::new(
-                principal.map_or_else(unspecified_uid, |p| p.parse().unwrap()),
-                action.map_or_else(unspecified_uid, |a| a.parse().unwrap()),
-                resource.map_or_else(unspecified_uid, |r| r.parse().unwrap()),
-                context,
-                None,
-            )
-            .unwrap(),
+        cedar::Request::new(
+            parse_request_uid(principal, "principal")?,
+            parse_request_uid(action, "action")?,
+            parse_request_uid(resource, "resource")?,
+            context,
+            None,
         )
+        .map(Self)
+        .map_err(|error| invalid_value("request", error))
     }
 }
 
@@ -73,8 +98,11 @@ struct PolicySet(cedar::PolicySet);
 #[pymethods]
 impl PolicySet {
     #[new]
-    fn new(policies_str: &str) -> Self {
-        Self(policies_str.parse().expect("invalid policies"))
+    fn new(policies_str: &str) -> PyResult<Self> {
+        policies_str
+            .parse()
+            .map(Self)
+            .map_err(|error| invalid_value("policies", error))
     }
 }
 
@@ -84,14 +112,10 @@ struct Entities(cedar::Entities);
 #[pymethods]
 impl Entities {
     #[new]
-    fn new(value: &Bound<'_, PyList>, py: Python<'_>) -> Self {
-        let json = py.import("json").expect("failed to import json");
-        let json_str = json
-            .call_method1("dumps", (value,))
-            .expect("failed to dump json")
-            .extract::<String>()
-            .expect("failed to extract json");
-        Self(cedar::Entities::from_json_str(&json_str, None).expect("invalid entities"))
+    fn new(value: &Bound<'_, PyList>) -> PyResult<Self> {
+        cedar::Entities::from_json_str(&to_json(value.as_any())?, None)
+            .map(Self)
+            .map_err(|error| invalid_value("entities", error))
     }
 }
 
@@ -118,56 +142,61 @@ impl Authorizer {
                 .0
                 .is_authorized(&request.0, &policy_set.0, &cedar::Entities::empty()),
         };
-        Response::create(response)
+        Response(response)
     }
 }
 
 #[pyclass]
-struct Response {
-    response: cedar::Response,
-    decision: Decision,
-    is_allowed: bool,
-}
-
-impl Response {
-    fn create(response: cedar::Response) -> Self {
-        let desision = match response.decision() {
-            cedar::Decision::Allow => Decision::Allow,
-            cedar::Decision::Deny => Decision::Deny,
-        };
-        let allowed = response.decision() == cedar::Decision::Allow;
-
-        Self {
-            response: response,
-            decision: desision,
-            is_allowed: allowed,
-        }
-    }
-}
+struct Response(cedar::Response);
 
 #[pymethods]
 impl Response {
     fn diagnostics(&self) -> String {
-        self.response
+        self.errors().join("\n")
+    }
+
+    /// Policy IDs that contributed to this decision, in sorted order.
+    #[getter]
+    fn reason(&self) -> Vec<String> {
+        let mut ids: Vec<_> = self
+            .0
+            .diagnostics()
+            .reason()
+            .map(ToString::to_string)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// One string per policy evaluation error, in sorted order.
+    #[getter]
+    fn errors(&self) -> Vec<String> {
+        let mut errors: Vec<_> = self
+            .0
             .diagnostics()
             .errors()
-            .map(|r| r.to_string())
-            .collect()
+            .map(ToString::to_string)
+            .collect();
+        errors.sort_unstable();
+        errors
     }
 
     #[getter]
     fn decision(&self) -> Decision {
-        self.decision.clone()
+        match self.0.decision() {
+            cedar::Decision::Allow => Decision::Allow,
+            cedar::Decision::Deny => Decision::Deny,
+        }
     }
 
     #[getter]
     fn is_allowed(&self) -> bool {
-        self.is_allowed
+        self.0.decision() == cedar::Decision::Allow
     }
 }
 
-#[pyclass]
-#[derive(Clone)]
+#[pyclass(frozen, eq, hash)]
+#[derive(PartialEq, Hash)]
 enum Decision {
     Allow,
     Deny,
@@ -192,7 +221,7 @@ mod tests {
 
     #[test]
     fn test_entity_uid() {
-        let entity_uid = EntityUid::new("type", "name");
+        let entity_uid = EntityUid::new("type", "name").unwrap();
         assert_eq!(entity_uid.0.type_name().to_string(), "type");
         assert_eq!(entity_uid.0.id().unescaped(), "name");
     }

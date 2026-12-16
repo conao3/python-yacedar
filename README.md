@@ -47,7 +47,7 @@ print(response.is_allowed)  # True
 - **Permit and Forbid Policies**: Define fine-grained access control rules
 - **Entity-based Authorization**: Work with principals, actions, and resources
 - **Set Operations**: Use collections in policy conditions
-- **Schema Validation**: Validate entities and policies against schemas
+- **Decision Diagnostics**: Inspect the policy IDs behind a decision and any evaluation errors
 
 ## API Reference
 
@@ -83,6 +83,20 @@ request = yacedar.Request(
 )
 ```
 
+You can also pass an `EntityUid` as the principal, action, or resource. This is
+useful when the entity type and unescaped ID come from separate fields:
+
+```python
+request = yacedar.Request(
+    principal=yacedar.EntityUid("User", "alice"),
+    action='Action::"view"',
+    resource=yacedar.EntityUid("Document", "report.pdf"),
+)
+```
+
+Malformed Cedar syntax or values raise `ValueError`. Python type errors, such as
+passing a non-JSON-serializable object in the context, raise `TypeError`.
+
 ### Authorizer
 
 Evaluate requests against policies:
@@ -97,6 +111,13 @@ else:
     print("Access denied")
 ```
 
+`response.decision` can be compared with `yacedar.Decision.Allow` or
+`yacedar.Decision.Deny`. Use `response.reason` for the sorted policy IDs that
+contributed to the decision (no IDs for a default deny). Use `response.errors`
+for the sorted messages from individual policy evaluation errors.
+`response.diagnostics()` returns those messages joined by newlines, or an empty
+string if there were none.
+
 ## Examples
 
 More examples are available in the `sample/` directory, covering:
@@ -109,7 +130,19 @@ More examples are available in the `sample/` directory, covering:
 
 ## Requirements
 
-- Python 3.7 or later
+- Python 3.11 or later
+
+## Development
+
+With [Maturin](https://www.maturin.rs/) installed and a virtual environment active:
+
+```bash
+cargo test --locked
+maturin develop --locked
+python -m unittest discover -s tests -v
+```
+
+The tests use local fixtures and do not make network calls.
 
 ## Release
 
