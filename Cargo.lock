@@ -1551,6 +1551,7 @@ dependencies = [
  "cedar-policy",
  "pyo3",
  "serde_json",
+ "stacker",
 ]
 
 [[package]]

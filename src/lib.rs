@@ -2,7 +2,7 @@ use cedar_policy as cedar;
 use pyo3::{
     exceptions::PyValueError,
     prelude::*,
-    types::{PyDict, PyList},
+    types::{PyDict, PyList, PyString},
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -31,9 +31,51 @@ enum RequestUid<'py> {
 fn parse_request_uid(value: Option<RequestUid<'_>>, field: &str) -> PyResult<cedar::EntityUid> {
     match value {
         Some(RequestUid::Text(uid)) => uid.parse().map_err(|error| invalid_value(field, error)),
-        Some(RequestUid::Entity(uid)) => Ok(uid.borrow().0.clone()),
+        Some(RequestUid::Entity(uid)) => Ok(uid.get().0.clone()),
         None => Ok(unspecified_uid()),
     }
+}
+
+/// Deepest bracket nesting accepted in policy text.
+///
+/// Cedar parses nested expressions recursively without checking the stack, so
+/// unbounded nesting would overflow it and kill the Python process.
+const MAX_POLICY_NESTING: usize = 256;
+
+/// Stack that parsing at `MAX_POLICY_NESTING` needs, including in debug builds.
+const PARSE_STACK_RED_ZONE: usize = 12 * 1024 * 1024;
+const PARSE_STACK_SIZE: usize = 16 * 1024 * 1024;
+
+/// Maximum bracket nesting in Cedar policy text, ignoring strings and comments.
+fn bracket_depth(policies: &str) -> usize {
+    let mut depth = 0_usize;
+    let mut deepest = 0;
+    let mut bytes = policies.bytes().peekable();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'"' => {
+                while let Some(byte) = bytes.next() {
+                    match byte {
+                        b'\\' => {
+                            bytes.next();
+                        }
+                        b'"' => break,
+                        _ => {}
+                    }
+                }
+            }
+            b'/' if bytes.peek() == Some(&b'/') => {
+                bytes.by_ref().find(|byte| matches!(byte, b'\n' | b'\r'));
+            }
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
 }
 
 fn to_json(value: &Bound<'_, PyAny>) -> PyResult<String> {
@@ -44,7 +86,8 @@ fn to_json(value: &Bound<'_, PyAny>) -> PyResult<String> {
         .extract()
 }
 
-#[pyclass]
+#[pyclass(frozen, eq, hash, module = "yacedar")]
+#[derive(PartialEq, Eq, Hash)]
 struct EntityUid(cedar::EntityUid);
 
 #[pymethods]
@@ -59,9 +102,20 @@ impl EntityUid {
             cedar::EntityId::new(name),
         )))
     }
+
+    /// Cedar syntax for this entity, with the ID escaped.
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let type_name = PyString::new(py, &self.0.type_name().to_string()).repr()?;
+        let name = PyString::new(py, self.0.id().unescaped()).repr()?;
+        Ok(format!("EntityUid({type_name}, {name})"))
+    }
 }
 
-#[pyclass]
+#[pyclass(frozen, module = "yacedar")]
 struct Request(cedar::Request);
 
 #[pymethods]
@@ -92,21 +146,29 @@ impl Request {
     }
 }
 
-#[pyclass]
+#[pyclass(frozen, module = "yacedar")]
 struct PolicySet(cedar::PolicySet);
 
 #[pymethods]
 impl PolicySet {
     #[new]
     fn new(policies_str: &str) -> PyResult<Self> {
-        policies_str
-            .parse()
-            .map(Self)
-            .map_err(|error| invalid_value("policies", error))
+        if bracket_depth(policies_str) > MAX_POLICY_NESTING {
+            return Err(invalid_value(
+                "policies",
+                format!("brackets are nested more than {MAX_POLICY_NESTING} levels deep"),
+            ));
+        }
+        stacker::maybe_grow(PARSE_STACK_RED_ZONE, PARSE_STACK_SIZE, || {
+            policies_str
+                .parse()
+                .map(Self)
+                .map_err(|error| invalid_value("policies", error))
+        })
     }
 }
 
-#[pyclass]
+#[pyclass(frozen, module = "yacedar")]
 struct Entities(cedar::Entities);
 
 #[pymethods]
@@ -119,7 +181,7 @@ impl Entities {
     }
 }
 
-#[pyclass]
+#[pyclass(frozen, module = "yacedar")]
 struct Authorizer(cedar::Authorizer);
 
 #[pymethods]
@@ -132,21 +194,24 @@ impl Authorizer {
     #[pyo3(signature = (request, policy_set, entities=None))]
     fn is_authorized(
         &self,
+        py: Python<'_>,
         request: &Request,
         policy_set: &PolicySet,
         entities: Option<&Entities>,
     ) -> Response {
-        let response = match entities {
-            Some(entities) => self.0.is_authorized(&request.0, &policy_set.0, &entities.0),
-            None => self
-                .0
-                .is_authorized(&request.0, &policy_set.0, &cedar::Entities::empty()),
-        };
-        Response(response)
+        // Evaluation touches no Python objects, so other threads can run.
+        py.detach(|| {
+            Response(match entities {
+                Some(entities) => self.0.is_authorized(&request.0, &policy_set.0, &entities.0),
+                None => self
+                    .0
+                    .is_authorized(&request.0, &policy_set.0, &cedar::Entities::empty()),
+            })
+        })
     }
 }
 
-#[pyclass]
+#[pyclass(frozen, module = "yacedar")]
 struct Response(cedar::Response);
 
 #[pymethods]
@@ -195,14 +260,14 @@ impl Response {
     }
 }
 
-#[pyclass(frozen, eq, hash)]
+#[pyclass(frozen, eq, hash, module = "yacedar")]
 #[derive(PartialEq, Hash)]
 enum Decision {
     Allow,
     Deny,
 }
 
-/// A Python module implemented in Rust.
+/// Evaluate Cedar authorization policies.
 #[pymodule]
 fn yacedar(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<EntityUid>()?;
@@ -224,5 +289,14 @@ mod tests {
         let entity_uid = EntityUid::new("type", "name").unwrap();
         assert_eq!(entity_uid.0.type_name().to_string(), "type");
         assert_eq!(entity_uid.0.id().unescaped(), "name");
+    }
+
+    #[test]
+    fn test_bracket_depth_skips_strings_and_comments() {
+        assert_eq!(bracket_depth(""), 0);
+        assert_eq!(bracket_depth("([{}]) ()"), 3);
+        assert_eq!(bracket_depth(r#"("[[\"[[" // [[["#), 1);
+        assert_eq!(bracket_depth("// (((\n(("), 2);
+        assert_eq!(bracket_depth("))(("), 2);
     }
 }

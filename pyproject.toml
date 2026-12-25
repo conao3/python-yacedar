@@ -4,6 +4,11 @@ build-backend = "maturin"
 
 [project]
 name = "yacedar"
+description = "Check Cedar authorization policies from Python, with the speed of Rust"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["authorization", "cedar", "policy"]
 requires-python = ">=3.11"
 classifiers = [
     "Programming Language :: Rust",
@@ -11,6 +16,10 @@ classifiers = [
     "Programming Language :: Python :: Implementation :: PyPy",
 ]
 dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/conao3/python-yacedar"
+Issues = "https://github.com/conao3/python-yacedar/issues"
 
 [tool.maturin]
 features = ["pyo3/extension-module"]

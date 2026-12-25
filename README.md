@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/assets/banner.png" alt="yacedar: Check Cedar authorization policies from Python, with the speed of Rust" width="880"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/conao3/python-yacedar/master/docs/assets/banner.png" alt="yacedar: Check Cedar authorization policies from Python, with the speed of Rust" width="880"></p>
 <p align="center"><strong>Check Cedar authorization policies from Python, with the speed of Rust</strong></p>
-<p align="center"><a href="https://github.com/conao3/python-yacedar/actions/workflows/CI.yml"><img src="https://github.com/conao3/python-yacedar/actions/workflows/CI.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://github.com/conao3/python-yacedar/releases"><img src="https://img.shields.io/github/v/tag/conao3/python-yacedar" alt="Latest tag"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/python-yacedar" alt="License"></a> <a href="https://github.com/conao3/python-yacedar/stargazers"><img src="https://img.shields.io/github/stars/conao3/python-yacedar?style=flat" alt="GitHub stars"></a></p>
+<p align="center"><a href="https://github.com/conao3/python-yacedar/actions/workflows/CI.yml"><img src="https://github.com/conao3/python-yacedar/actions/workflows/CI.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://github.com/conao3/python-yacedar/releases"><img src="https://img.shields.io/github/v/tag/conao3/python-yacedar" alt="Latest tag"></a> <a href="https://github.com/conao3/python-yacedar/blob/master/LICENSE"><img src="https://img.shields.io/github/license/conao3/python-yacedar" alt="License"></a> <a href="https://github.com/conao3/python-yacedar/stargazers"><img src="https://img.shields.io/github/stars/conao3/python-yacedar?style=flat" alt="GitHub stars"></a></p>
 <p align="center"><a href="#installation">Installation</a> | <a href="#quick-start">Quick Start</a> | <a href="#api-reference">API Reference</a> | <a href="#license">License</a></p>
 <h1>yacedar</h1>
 
@@ -71,6 +71,26 @@ forbid(
 ''')
 ```
 
+Policy text with brackets nested more than 256 levels deep raises `ValueError`.
+Very long operator or `if` chains can still exhaust the stack, so limit the size
+of policy text that comes from an untrusted source.
+
+### Entities
+
+Pass entities in the [Cedar JSON format](https://docs.cedarpolicy.com/auth/entities-syntax.html)
+to resolve hierarchies and attributes:
+
+```python
+entities = yacedar.Entities([
+    {
+        "uid": {"type": "User", "id": "alice"},
+        "attrs": {"department": "engineering"},
+        "parents": [{"type": "Group", "id": "readers"}],
+    },
+])
+response = yacedar.Authorizer().is_authorized(request, policy_set, entities)
+```
+
 ### Request
 
 Create an authorization request:
@@ -93,6 +113,15 @@ request = yacedar.Request(
     resource=yacedar.EntityUid("Document", "report.pdf"),
 )
 ```
+
+`EntityUid` values are hashable and compare by type and ID. `str(uid)` returns
+the Cedar syntax with the ID escaped.
+
+`context` accepts JSON-compatible values that Cedar can represent. Floating-point
+numbers and `None` are not valid Cedar values and raise `ValueError`.
+
+An omitted principal, action, or resource is evaluated as a placeholder entity of
+type `Unspecified`. Do not use that type name for your own entities.
 
 Malformed Cedar syntax or values raise `ValueError`. Python type errors, such as
 passing a non-JSON-serializable object in the context, raise `TypeError`.
@@ -137,11 +166,15 @@ More examples are available in the `sample/` directory, covering:
 With [Maturin](https://www.maturin.rs/) installed and a virtual environment active:
 
 ```bash
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+python -m pip install pyyaml
 maturin develop --locked
 python -m unittest discover -s tests -v
 ```
 
+PyYAML is needed only by the `sample/tinytodo` tests, which are skipped without it.
 The tests use local fixtures and do not make network calls.
 
 ## Release

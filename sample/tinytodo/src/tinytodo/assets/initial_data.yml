@@ -13,7 +13,7 @@ lists:
     list_no: 0
     list_name: Cedar blog post
     owner: andrew
-    reader: []
+    readers: []
     editors: []
 
 tasks:
