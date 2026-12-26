@@ -139,7 +139,8 @@ class EntityUidTests(unittest.TestCase):
 
     def test_classes_report_their_public_module(self):
         for name in (
-            "EntityUid", "Request", "PolicySet", "Entities", "Authorizer", "Response", "Decision"
+            "EntityUid", "Request", "PolicySet", "Schema",
+            "Entities", "Authorizer", "Response", "Decision",
         ):
             self.assertEqual(getattr(yacedar, name).__module__, "yacedar")
 

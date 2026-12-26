@@ -110,9 +110,6 @@ class TDatabase:
             },
         )
 
-    def put_user(self, obj: TUser) -> None:
-        self.users[obj.name] = obj
-
     def put_list(self, obj: TList) -> None:
         self.lists[obj.list_no] = obj
 
@@ -128,9 +125,6 @@ class TDatabase:
     def get_new_task_no(self, list_no: TListNo) -> TTaskNo:
         return TTaskNo(max(self.tasks.get(list_no, {}), default=-1) + 1)
 
-    def disp_user(self, obj: TUser) -> str:
-        return obj.disp()
-
     def disp_list(self, obj: TList) -> str:
         tasks = '\n'.join([task.disp(oneline=True) for task in self.tasks.get(obj.list_no, {}).values()])
 
@@ -138,9 +132,6 @@ class TDatabase:
 {obj.disp()}
 Tasks:
 {textwrap.indent(tasks, '  ')}'''
-
-    def disp_task(self, obj: TTask) -> str:
-        return obj.disp()
 
 
 class InvalidArgumentError(Exception):

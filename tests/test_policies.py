@@ -58,10 +58,16 @@ class NamedPolicyTests(unittest.TestCase):
             {"x": '@id("y") ' + PERMIT},
             {"x": ""},
             {"x": PERMIT + TEMPLATE},
-            {"x": "(" * 257},
         ]:
             with self.subTest(source=source), self.assertRaises(ValueError):
                 PolicySet(source)
+
+    def test_map_entry_nesting_limit(self):
+        # The braces of the condition are the outermost of 257 balanced levels.
+        nested = "(" * 256 + "true" + ")" * 256
+        policy = f"permit(principal, action, resource) when {{{nested}}};"
+        with self.assertRaisesRegex(ValueError, "brackets are nested"):
+            PolicySet({"x": policy})
 
     def test_map_types(self):
         for source in [{1: PERMIT}, {"x": None}, [PERMIT]]:
