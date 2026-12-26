@@ -21,7 +21,7 @@ class TutorialTests(unittest.TestCase):
             with self.subTest(path=path.name):
                 expected = re.findall(r"^# expected: (.+)$", path.read_text(), re.MULTILINE)
                 result = subprocess.run(
-                    [sys.executable, str(path)], capture_output=True, text=True, timeout=60
+                    [sys.executable, str(path)], check=False, capture_output=True, text=True, timeout=60
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.split(), expected)

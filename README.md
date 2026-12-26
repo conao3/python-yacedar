@@ -75,6 +75,58 @@ Policy text with brackets nested more than 256 levels deep raises `ValueError`.
 Very long operator or `if` chains can still exhaust the stack, so limit the size
 of policy text that comes from an untrusted source.
 
+### Policy IDs and templates
+
+Use `@id("read-report")` before a statement or pass a dictionary mapping
+IDs to single Cedar statements, such as
+`yacedar.PolicySet({"allow": "permit(principal, action, resource);"})`.
+An annotation and dictionary key on the same statement must agree.
+Unnamed statements in a string receive positional IDs (`policy0`, `policy1`,
+and so on). IDs must be nonempty and unique across policies, templates and links.
+
+A statement with a `?principal` or `?resource` slot is a template. Only its
+linked instances participate in authorization.
+
+```python
+import yacedar
+
+policies = yacedar.PolicySet("""
+    @id("read-doc")
+    permit(principal == ?principal, action == Action::"read", resource == ?resource)
+    when { resource.public };
+""")
+policies.link("read-doc", "alice-report", {
+    "?principal": 'User::"alice"',
+    "?resource": yacedar.EntityUid("Doc", "report"),
+})
+```
+
+`link(template_id, policy_id, slots)` adds a policy in place and returns
+`None`. Each value is a Cedar UID string or an `EntityUid`. Missing or extra
+slots, invalid UIDs, unknown templates and duplicate IDs raise `ValueError`.
+You can link a template multiple times with distinct policy IDs.
+
+### Schema validation
+
+Pass Cedar schema text, a Cedar JSON schema string or a Python dictionary
+in Cedar JSON schema format to `Schema`. Malformed schemas raise `ValueError`.
+
+```python
+schema = yacedar.Schema("""
+    entity User;
+    entity Doc { public: Bool };
+    action read appliesTo { principal: User, resource: Doc };
+""")
+assert schema.validate(policies) == []
+```
+
+`schema.validate(policies)` and `policies.validate(schema)` run Cedar's
+strict static validator on policies, templates and links. Both return a
+sorted list of diagnostic strings with policy IDs. An empty list means
+there are no errors or warnings. Warnings start with `warning:` and include
+action scopes that cannot match the declared principal or resource types.
+Validation is explicit and does not evaluate requests or check entity data.
+
 ### Entities
 
 Pass entities in the [Cedar JSON format](https://docs.cedarpolicy.com/auth/entities-syntax.html)
@@ -141,9 +193,11 @@ else:
 ```
 
 `response.decision` can be compared with `yacedar.Decision.Allow` or
-`yacedar.Decision.Deny`. Use `response.reason` for the sorted policy IDs that
+`yacedar.Decision.Deny`. Use `response.determining_policies` (also available as
+`response.reason`) for the sorted policy IDs that
 contributed to the decision (no IDs for a default deny). Use `response.errors`
-for the sorted messages from individual policy evaluation errors.
+for sorted evaluation errors with policy IDs. Linked policies use the instance
+ID in both properties.
 `response.diagnostics()` returns those messages joined by newlines, or an empty
 string if there were none.
 

@@ -146,25 +146,150 @@ impl Request {
     }
 }
 
-#[pyclass(frozen, module = "yacedar")]
+fn parse_policy_id(name: &str) -> PyResult<cedar::PolicyId> {
+    if name.trim().is_empty() {
+        return Err(invalid_value("policy ID", "expected a nonempty name"));
+    }
+    Ok(cedar::PolicyId::new(name))
+}
+
+fn statement_id(
+    key: Option<&str>,
+    annotation: Option<&str>,
+    default: &cedar::PolicyId,
+) -> PyResult<cedar::PolicyId> {
+    match (key, annotation) {
+        (Some(k), Some(id)) if k != id => Err(invalid_value(
+            "policies",
+            format!("key {k:?} conflicts with @id({id:?})"),
+        )),
+        (Some(name), _) | (_, Some(name)) => parse_policy_id(name),
+        (None, None) => Ok(default.clone()),
+    }
+}
+
+fn add_statements(set: &mut cedar::PolicySet, key: Option<&str>, text: &str) -> PyResult<()> {
+    if bracket_depth(text) > MAX_POLICY_NESTING {
+        return Err(invalid_value(
+            "policies",
+            format!("brackets are nested more than {MAX_POLICY_NESTING} levels deep"),
+        ));
+    }
+    stacker::maybe_grow(PARSE_STACK_RED_ZONE, PARSE_STACK_SIZE, || {
+        let parsed: cedar::PolicySet = text.parse().map_err(|e| invalid_value("policies", e))?;
+        if let Some(key) = key {
+            if parsed.policies().count() + parsed.templates().count() != 1 {
+                return Err(invalid_value(
+                    "policies",
+                    format!("expected one statement for {key:?}"),
+                ));
+            }
+        }
+        // Rebuild in a fresh ID space so explicit names may swap generated IDs.
+        for policy in parsed.policies() {
+            let id = statement_id(key, policy.annotation("id"), policy.id())?;
+            set.add(policy.new_id(id))
+                .map_err(|e| invalid_value("policies", e))?;
+        }
+        for template in parsed.templates() {
+            let id = statement_id(key, template.annotation("id"), template.id())?;
+            set.add_template(template.new_id(id))
+                .map_err(|e| invalid_value("policies", e))?;
+        }
+        Ok(())
+    })
+}
+
+#[pyclass(module = "yacedar")]
 struct PolicySet(cedar::PolicySet);
 
 #[pymethods]
 impl PolicySet {
     #[new]
-    fn new(policies_str: &str) -> PyResult<Self> {
-        if bracket_depth(policies_str) > MAX_POLICY_NESTING {
-            return Err(invalid_value(
-                "policies",
-                format!("brackets are nested more than {MAX_POLICY_NESTING} levels deep"),
-            ));
+    fn new(policies_str: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let mut set = cedar::PolicySet::new();
+        if let Ok(entries) = policies_str.cast::<PyDict>() {
+            for (key, text) in entries {
+                add_statements(&mut set, Some(key.extract()?), text.extract()?)?;
+            }
+        } else {
+            add_statements(&mut set, None, policies_str.extract()?)?;
         }
-        stacker::maybe_grow(PARSE_STACK_RED_ZONE, PARSE_STACK_SIZE, || {
-            policies_str
-                .parse()
-                .map(Self)
-                .map_err(|error| invalid_value("policies", error))
-        })
+        Ok(Self(set))
+    }
+
+    /// Instantiate a template in this set with exactly its declared slots.
+    fn link(
+        &mut self,
+        template_id: &str,
+        policy_id: &str,
+        slots: &Bound<'_, PyDict>,
+    ) -> PyResult<()> {
+        let mut bindings = std::collections::HashMap::new();
+        for (key, uid) in slots {
+            let name: &str = key.extract()?;
+            let slot = match name {
+                "?principal" => cedar::SlotId::principal(),
+                "?resource" => cedar::SlotId::resource(),
+                _ => return Err(invalid_value("slot", name)),
+            };
+            bindings.insert(slot, parse_request_uid(Some(uid.extract()?), name)?);
+        }
+        self.0
+            .link(
+                parse_policy_id(template_id)?,
+                parse_policy_id(policy_id)?,
+                bindings,
+            )
+            .map_err(|e| invalid_value("link", e))
+    }
+
+    /// Sorted errors and warnings from strict Cedar validation.
+    fn validate(&self, schema: &Schema) -> Vec<String> {
+        schema.validate(self)
+    }
+}
+
+#[pyclass(frozen, module = "yacedar")]
+struct Schema(cedar::Validator);
+
+#[pymethods]
+impl Schema {
+    #[new]
+    fn new(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let json;
+        let text: &str = if value.is_instance_of::<PyDict>() {
+            json = to_json(value)?;
+            &json
+        } else {
+            value.extract()?
+        };
+        let schema = if text.trim_start().starts_with('{') {
+            cedar::Schema::from_json_str(text).map_err(|e| invalid_value("schema", e))?
+        } else {
+            cedar::Schema::from_cedarschema_str(text)
+                .map_err(|e| invalid_value("schema", e))?
+                .0
+        };
+        Ok(Self(cedar::Validator::new(schema)))
+    }
+
+    /// Validate static policies, templates and links without evaluating requests.
+    fn validate(&self, policy_set: &PolicySet) -> Vec<String> {
+        let result = self
+            .0
+            .validate(&policy_set.0, cedar::ValidationMode::Strict);
+        let mut diagnostics: Vec<_> = result
+            .validation_errors()
+            .map(ToString::to_string)
+            .chain(
+                result
+                    .validation_warnings()
+                    .map(|warning| format!("warning: {warning}")),
+            )
+            .collect();
+        diagnostics.sort_unstable();
+        diagnostics
     }
 }
 
@@ -233,6 +358,11 @@ impl Response {
         ids
     }
 
+    #[getter]
+    fn determining_policies(&self) -> Vec<String> {
+        self.reason()
+    }
+
     /// One string per policy evaluation error, in sorted order.
     #[getter]
     fn errors(&self) -> Vec<String> {
@@ -273,6 +403,7 @@ fn yacedar(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<EntityUid>()?;
     m.add_class::<Request>()?;
     m.add_class::<PolicySet>()?;
+    m.add_class::<Schema>()?;
     m.add_class::<Entities>()?;
     m.add_class::<Authorizer>()?;
     m.add_class::<Response>()?;
