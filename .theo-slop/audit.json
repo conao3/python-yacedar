@@ -1,0 +1,37 @@
+{
+  "base": "02cdf21ccdae3bd55bd5d22da65e63be6e3e2a41",
+  "stage": 1,
+  "findings": [
+    {
+      "id": "T1",
+      "location": "tests/test_policies.py:61-64",
+      "title": "Weak nesting assertion",
+      "evidence": "Both {'x': '(' * 256} and {'x': '(' * 257} raise ValueError. The first reports unexpected token, the second reports the nesting limit. This assertion accepts either cause.",
+      "recommendation": "Use balanced policy text and check the nesting diagnostic for the mapping path. Keep the child-process test for small stacks."
+    },
+    {
+      "id": "T2",
+      "location": "tests/test_samples.py:60-63",
+      "title": "Deletion test can pass without displaying the replacement",
+      "evidence": "With TinyTodoShell.do_get_list patched to return None, test_deleting_the_last_list_removes_its_tasks still passes. Both checks only inspect absent text.",
+      "recommendation": "Require List Name: Fresh and List No: 0 before checking for stale tasks."
+    },
+    {
+      "id": "T3",
+      "location": "tests/test_yacedar.py:140-144",
+      "title": "Incomplete public module check",
+      "evidence": "The tuple covers seven classes. src/lib.rs:403-410 registers eight, including Schema. An incorrect Schema.__module__ would escape this check.",
+      "recommendation": "Add Schema to the explicit list."
+    },
+    {
+      "id": "S1",
+      "location": "sample/tinytodo/src/tinytodo/main.py:113-114,131-132,142-143",
+      "title": "Unused sample database wrappers",
+      "evidence": "git grep -nE 'put_user|disp_user|disp_task' -- '*.py' returns only definitions. Login assigns directly and disp_list calls task.disp directly.",
+      "recommendation": "Check for downstream sample users before removing these three wrappers or routing callers through them."
+    }
+  ],
+  "duplicate_tests": [],
+  "unnecessary_sleeps": [],
+  "confirmed_library_bugs": []
+}

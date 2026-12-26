@@ -1,0 +1,107 @@
+{
+  "base": "02cdf21ccdae3bd55bd5d22da65e63be6e3e2a41",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "yaml": "6.0.3",
+  "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "setup": "CARGO_PROFILE_DEV_DEBUG=0, warm target. cargo build --locked --features pyo3/extension-module, symlink target/debug/libyacedar.so as /tmp/yacedar.so, PYTHONPATH=/tmp, PYTHONDONTWRITEBYTECODE=1 Set LIBRARY_PATH and LD_LIBRARY_PATH to sys.prefix/lib for libpython3.12. First measured Cargo run follows extension feature build. Concurrent Cargo builds during sampling.",
+  "measurement": "perf_counter_ns around each subprocess including startup and child processes. Excludes initial builds. Test counts exclude subtests.",
+  "suites": [
+    {
+      "command": "cargo test --locked",
+      "runs": [
+        {
+          "wall_ns": 4339781928,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 124467126,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 165579310,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 119784497,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 153411244,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 227162234,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 405210778,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "observed_flakes": []
+    },
+    {
+      "command": "python -m unittest discover -s tests -v",
+      "runs": [
+        {
+          "wall_ns": 1560389386,
+          "passed": 35,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 962449907,
+          "passed": 35,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 1130379043,
+          "passed": 35,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 858022542,
+          "passed": 35,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 866664843,
+          "passed": 35,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 693751650,
+          "passed": 35,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "wall_ns": 539235384,
+          "passed": 35,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "observed_flakes": []
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+from typing import Any, ClassVar, final
+
+@final
+class EntityUid:
+    def __new__(cls, type_name: str, name: str) -> EntityUid: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+
+@final
+class Request:
+    def __new__(
+        cls,
+        principal: str | EntityUid | None = None,
+        action: str | EntityUid | None = None,
+        resource: str | EntityUid | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> Request: ...
+
+@final
+class PolicySet:
+    def __new__(cls, policies_str: str | dict[str, str]) -> PolicySet: ...
+    def link(
+        self, template_id: str, policy_id: str, slots: dict[str, str | EntityUid]
+    ) -> None: ...
+    def validate(self, schema: Schema) -> list[str]: ...
+
+@final
+class Schema:
+    def __new__(cls, value: str | dict[str, Any]) -> Schema: ...
+    def validate(self, policy_set: PolicySet) -> list[str]: ...
+
+@final
+class Entities:
+    def __new__(cls, value: list[dict[str, Any]]) -> Entities: ...
+
+@final
+class Authorizer:
+    def __new__(cls) -> Authorizer: ...
+    def is_authorized(
+        self, request: Request, policy_set: PolicySet, entities: Entities | None = None
+    ) -> Response: ...
+
+@final
+class Response:
+    @property
+    def decision(self) -> Decision: ...
+    @property
+    def is_allowed(self) -> bool: ...
+    @property
+    def reason(self) -> list[str]: ...
+    @property
+    def determining_policies(self) -> list[str]: ...
+    @property
+    def errors(self) -> list[str]: ...
+    def diagnostics(self) -> str: ...
+
+@final
+class Decision:
+    Allow: ClassVar[Decision]
+    Deny: ClassVar[Decision]
+
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __int__(self) -> int: ...
+
+# Runtime additions and constraints from src/lib.rs at 02cdf21ccdae3bd55bd5d22da65e63be6e3e2a41
+# EntityUid.__str__(self) -> str (escaped Cedar syntax)
+# EntityUid.__repr__(self) -> str (Python constructor expression)
+# Decision.Allow = 0 and Decision.Deny = 1 via int().
+# Response and Decision have no public constructor.
+# PolicySet.link mutates in place. The other seven classes are frozen.
+# No module-level functions. All eight classes report module yacedar.
