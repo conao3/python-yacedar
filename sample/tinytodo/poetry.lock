@@ -88,7 +88,7 @@ files = [
 [[package]]
 name = "yacedar"
 version = "0.2.0"
-description = ""
+description = "Check Cedar authorization policies from Python, with the speed of Rust"
 optional = false
 python-versions = ">=3.11"
 groups = ["main"]
